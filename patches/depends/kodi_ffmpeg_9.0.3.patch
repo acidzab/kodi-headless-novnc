@@ -1,0 +1,50 @@
+From 41e3aab3c5b5bf01950b46280093cf20c6d04628 Mon Sep 17 00:00:00 2001
+From: John Audia <therealgraysky@proton.me>
+Date: Sat, 28 Nov 2026 04:55:29 -0500
+Subject: [PATCH] [depends][target] Update ffmpeg to 9.0.3
+
+Backport of xbmc/xbmc#30884 onto 22.0rc2-Piers:
+- bump ffmpeg to 9.0.3 (latest of the 9.0 series, the one Piers stays on)
+- the PR also drops 009-ffmpeg-all-swscale-yuv2rgb-odd-width.patch
+  (upstream in 9.0.3): that patch is not in the rc2 tag, so there is
+  nothing to remove here
+- BASE_URL points at ffmpeg.org: mirrors.kodi.tv has no 9.0.3 tarball
+  until the PR is merged (same SHA512 as the PR's); drop it then
+---
+diff --git a/cmake/modules/FindFFMPEG.cmake b/cmake/modules/FindFFMPEG.cmake
+index ddddab1..dabc89e 100644
+--- a/cmake/modules/FindFFMPEG.cmake
++++ b/cmake/modules/FindFFMPEG.cmake
+@@ -299,13 +299,13 @@ else()
+   # have latest version to properly track rebuiling.
+   if(KODI_DEPENDSBUILD OR (WIN32 OR WINDOWS_STORE))
+     # required ffmpeg library versions - tools/depends/target/ffmpeg versions
+-    set(REQUIRED_FFMPEG_VERSION 9.0.2)
+-    set(_avutil_ver "=61.1.102")
+-    set(_avcodec_ver "=63.1.102")
+-    set(_avformat_ver "=63.1.102")
+-    set(_avfilter_ver "=12.1.102")
+-    set(_swscale_ver "=10.1.102")
+-    set(_swresample_ver "=7.1.102")
++    set(REQUIRED_FFMPEG_VERSION 9.0.3)
++    set(_avutil_ver "=61.1.103")
++    set(_avcodec_ver "=63.1.103")
++    set(_avformat_ver "=63.1.103")
++    set(_avfilter_ver "=12.1.103")
++    set(_swscale_ver "=10.1.103")
++    set(_swresample_ver "=7.1.103")
+     set(_postproc_ver "=59.1.100")
+   else()
+     # required ffmpeg library versions - minimum supported API compat versions
+diff --git a/tools/depends/target/ffmpeg/FFMPEG-VERSION b/tools/depends/target/ffmpeg/FFMPEG-VERSION
+index dbee714..4b6740a 100644
+--- a/tools/depends/target/ffmpeg/FFMPEG-VERSION
++++ b/tools/depends/target/ffmpeg/FFMPEG-VERSION
+@@ -1,4 +1,5 @@
+ LIBNAME=ffmpeg
+-VERSION=9.0.2
++VERSION=9.0.3
+ ARCHIVE=$(LIBNAME)-$(VERSION).tar.xz
+-SHA512=7756f8434371b9bc1d01cf578bf49014e058b0869c3c1df05030f5f4035f1def64b2e7dba3cf340da4dc8dd9239dd5f894530c9e45793ac27876807079aa546a
++BASE_URL=https://ffmpeg.org/releases
++SHA512=028458a64e990bf9a042a69688eee1ee17d14878398f813e0d99700a2cb38fc420640967f78e037f3ac3f67e02452b638940ac0705828d7ae038d191a420a4b7
