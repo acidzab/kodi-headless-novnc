@@ -1,6 +1,6 @@
 From 65794b07795fe2c8de2dc7ccdbe0c543ce885d90 Mon Sep 17 00:00:00 2001
-From: acidzab
-Date: Wed, 18 Nov 2026 19:20:24 +0100
+From: Stephan Sundermann <stephansundermann@gmail.com>
+Date: Fri, 13 Nov 2026 18:16:07 +0000
 Subject: [PATCH] [depends] Bump minor versions of native and target depends
 
 Backport of xbmc/xbmc#30505 (32 commits squashed) to 22.0rc2-Piers.

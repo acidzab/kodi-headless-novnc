@@ -107,7 +107,7 @@ RUN cd /tmp/xbmc/tools/depends \
  && T="linux-system-x11-libs linux-system-gl-libs \
        alsa-lib bzip2 dav1d expat fontconfig freetype2 freetype2-noharfbuzz \
        fribidi fstrcmp gettext gmp gnutls harfbuzz libdrm libffi libgcrypt \
-       libgpg-error libjpeg-turbo libplist libpng libuuid libxml2 nettle \
+       libgpg-error libjpeg-turbo libplist libpng libtasn1 libuuid libxml2 nettle \
        openssl python3 pythonmodule-pil pythonmodule-pycryptodome samba \
        sqlite3 tinyxml xz" \
  && (make -j $(nproc) -C target ${T} || make -C target ${T})

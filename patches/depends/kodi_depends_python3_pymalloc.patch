@@ -1,0 +1,29 @@
+From 9d43971d2fad4e3e67faa0ae1047ad18e005f02a Mon Sep 17 00:00:00 2001
+From: Stephan Sundermann <stephansundermann@gmail.com>
+Date: Sat, 28 Nov 2026 07:54:40 +0000
+Subject: [PATCH] [depends][python3] Build with pymalloc
+
+Backport of xbmc/xbmc#30879 to 22.0rc2-Piers: drop --without-pymalloc
+from the target python3 configure, so Python uses its own small-object
+allocator (the CPython default) instead of the system malloc.
+PYTHONMALLOC=malloc still selects the system allocator at run time
+(e.g. for Valgrind).
+---
+ tools/depends/target/python3/Makefile | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/tools/depends/target/python3/Makefile b/tools/depends/target/python3/Makefile
+index 774350c..93d32de 100644
+--- a/tools/depends/target/python3/Makefile
++++ b/tools/depends/target/python3/Makefile
+@@ -103,7 +103,6 @@ CONFIGURE=./configure --prefix=$(PREFIX) \
+                       --disable-shared \
+                       --without-ensurepip \
+                       --disable-framework \
+-                      --without-pymalloc \
+                       --enable-ipv6 \
+                       --with-build-python=$(NATIVEPREFIX)/bin/python3 \
+                       --with-system-expat=yes \
+-- 
+2.56.1.windows.1
+
