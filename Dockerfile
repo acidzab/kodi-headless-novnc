@@ -4,12 +4,13 @@ ARG EASY_NOVNC_IMAGE="fhriley/easy-novnc:1.6.0"
 FROM $EASY_NOVNC_IMAGE AS easy-novnc
 
 # ============================================================================
-# Every library Kodi links is built here by Kodi's own tools/depends, the way
-# the Linux Jenkins job does it (configure-depends + make-depends), so the
-# Kodi stage only compiles Kodi. Layers go from the least to the most often
-# changed, so a patch only rebuilds what comes after it:
+# The libraries Kodi links are built here by Kodi's own tools/depends, the way
+# the Linux Jenkins job does it (configure-depends + make-depends); the
+# internal ones (ENABLE_INTERNAL_*) are built by Kodi's cmake in the Kodi
+# stage, as in Jenkins. Layers go from the least to the most often changed,
+# so a patch only rebuilds what comes after it:
 #   patches/depends/*.patch  version bumps of depends  -> everything
-#   patches/*.patch          Kodi only                 -> Kodi
+#   patches/*.patch          Kodi only                 -> Kodi + internal libs
 # Layout: ${DEPENDS_PREFIX}/<triplet>-release (target libs, static) and
 # ${DEPENDS_PREFIX}/<triplet>-native (build tools).
 # ============================================================================
@@ -102,7 +103,7 @@ RUN cd /tmp/xbmc/tools/depends \
 # that this build uses; their order comes from the Makefile's dependency rules.
 # Left out: dbus, libinput/libevdev/mtdev/libudev, libusb, libshairplay,
 # pipewire, libcdio, libva (features disabled in Kodi), wayland/gbm; ffmpeg
-# is built with the libraries below.
+# is built in the next step.
 RUN cd /tmp/xbmc/tools/depends \
  && T="linux-system-x11-libs linux-system-gl-libs \
        alsa-lib bzip2 dav1d expat fontconfig freetype2 freetype2-noharfbuzz \
@@ -112,20 +113,9 @@ RUN cd /tmp/xbmc/tools/depends \
        sqlite3 tinyxml xz" \
  && (make -j $(nproc) -C target ${T} || make -C target ${T})
 
-# What Kodi's cmake would otherwise build itself with ExternalProject
-# (ENABLE_INTERNAL_*), Jenkins included. Their depends Makefiles have no
-# dependency rules in target/Makefile, so they are built one by one, in an
-# order that has each library after the ones it needs (depends' libdvdread
-# is always built with -Dlibdvdcss=enabled, hence libdvdcss). ffmpeg is here
-# too: built from its own directory, target/Makefile does not pull libva in
-# on x86.
-RUN cd /tmp/xbmc/tools/depends \
- && for t in brotli nghttp2 curl crossguid fmt spdlog flatbuffers nlohmann_json \
-             pcre2 exiv2 libass liblzo2 libmicrohttpd libnfs mariadb udfread \
-             libdvdcss libdvdread libdvdnav libxslt utfcpp taglib tinyxml2 \
-             ffmpeg; do \
-      make -j $(nproc) -C target/${t} || exit 1; \
-    done
+# ffmpeg in depends like Jenkins (ENABLE_INTERNAL_FFMPEG is OFF by default),
+# from its own directory: target/Makefile would pull libva in on x86.
+RUN make -j $(nproc) -C /tmp/xbmc/tools/depends/target/ffmpeg
 
 # Collect what the runtime image needs from Python:
 #   /out/python-version "X.Y" read from Kodi's own PYTHON3-VERSION, so a Python
@@ -180,11 +170,10 @@ RUN P=$(ls -d /opt/kodi-deps/*-release) \
 
 # cmakebuildsys runs the native cmake with depends' Toolchain.cmake
 # (KODI_DEPENDSBUILD): libraries, pkg-config and the static Python and its
-# dependencies all come from the prefix. Every ENABLE_INTERNAL_* is turned off
-# one by one: USE_INTERNAL_LIBS=OFF is not enough, linux/ArchSetup.cmake sets
-# it back to ON in a depends build, and with an internal option ON the Find
-# modules always rebuild on Linux. cmakebuildsys passes
-# ENABLE_INTERNAL_CROSSGUID=ON before the extra args, the later OFF wins.
+# dependencies all come from the prefix. ENABLE_INTERNAL_* are left at their
+# defaults, as in Jenkins: linux/ArchSetup.cmake sets USE_INTERNAL_LIBS=ON in
+# a depends build, so Kodi builds crossguid, fmt, spdlog, curl, libass, ... with
+# ExternalProject; dav1d/ffmpeg/fstrcmp are taken from the prefix.
 RUN make -C /tmp/xbmc/tools/depends/target/cmakebuildsys \
       BUILD_DIR=/tmp/xbmc/build \
       CMAKE_EXTRA_ARGUMENTS="${WITH_CPU} \
@@ -192,32 +181,6 @@ RUN make -C /tmp/xbmc/tools/depends/target/cmakebuildsys \
         -DCMAKE_INSTALL_LIBDIR=/usr/lib \
         -DCORE_PLATFORM_NAME=x11 \
         -DAPP_RENDER_SYSTEM=gl \
-        -DENABLE_INTERNAL_ASS=OFF \
-        -DENABLE_INTERNAL_BLURAY=OFF \
-        -DENABLE_INTERNAL_CEC=OFF \
-        -DENABLE_INTERNAL_CROSSGUID=OFF \
-        -DENABLE_INTERNAL_CURL=OFF \
-        -DENABLE_INTERNAL_DAV1D=OFF \
-        -DENABLE_INTERNAL_EXIV2=OFF \
-        -DENABLE_INTERNAL_FFMPEG=OFF \
-        -DENABLE_INTERNAL_FLATBUFFERS=OFF \
-        -DENABLE_INTERNAL_FMT=OFF \
-        -DENABLE_INTERNAL_FSTRCMP=OFF \
-        -DENABLE_INTERNAL_GTEST=OFF \
-        -DENABLE_INTERNAL_LCMS2=OFF \
-        -DENABLE_INTERNAL_LIBDVD=OFF \
-        -DENABLE_INTERNAL_LIBMICROHTTPD=OFF \
-        -DENABLE_INTERNAL_LZO2=OFF \
-        -DENABLE_INTERNAL_MARIADBCLIENT=OFF \
-        -DENABLE_INTERNAL_NFS=OFF \
-        -DENABLE_INTERNAL_NLOHMANNJSON=OFF \
-        -DENABLE_INTERNAL_PCRE2=OFF \
-        -DENABLE_INTERNAL_SPDLOG=OFF \
-        -DENABLE_INTERNAL_SWIG=OFF \
-        -DENABLE_INTERNAL_TAGLIB=OFF \
-        -DENABLE_INTERNAL_TINYXML2=OFF \
-        -DENABLE_INTERNAL_UDFREAD=OFF \
-        -DENABLE_INTERNAL_XSLT=OFF \
         -DENABLE_AIRTUNES=OFF \
         -DENABLE_ALSA=ON \
         -DENABLE_AVAHI=OFF \
