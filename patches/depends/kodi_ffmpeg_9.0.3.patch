@@ -8,8 +8,6 @@ Backport of xbmc/xbmc#30884 onto 22.0rc2-Piers:
 - the PR also drops 009-ffmpeg-all-swscale-yuv2rgb-odd-width.patch
   (upstream in 9.0.3): that patch is not in the rc2 tag, so there is
   nothing to remove here
-- BASE_URL points at ffmpeg.org: mirrors.kodi.tv has no 9.0.3 tarball
-  until the PR is merged (same SHA512 as the PR's); drop it then
 ---
 diff --git a/cmake/modules/FindFFMPEG.cmake b/cmake/modules/FindFFMPEG.cmake
 index ddddab1..dabc89e 100644
@@ -40,11 +38,10 @@ diff --git a/tools/depends/target/ffmpeg/FFMPEG-VERSION b/tools/depends/target/f
 index dbee714..4b6740a 100644
 --- a/tools/depends/target/ffmpeg/FFMPEG-VERSION
 +++ b/tools/depends/target/ffmpeg/FFMPEG-VERSION
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,4 @@
  LIBNAME=ffmpeg
 -VERSION=9.0.2
 +VERSION=9.0.3
  ARCHIVE=$(LIBNAME)-$(VERSION).tar.xz
 -SHA512=7756f8434371b9bc1d01cf578bf49014e058b0869c3c1df05030f5f4035f1def64b2e7dba3cf340da4dc8dd9239dd5f894530c9e45793ac27876807079aa546a
-+BASE_URL=https://ffmpeg.org/releases
 +SHA512=028458a64e990bf9a042a69688eee1ee17d14878398f813e0d99700a2cb38fc420640967f78e037f3ac3f67e02452b638940ac0705828d7ae038d191a420a4b7
