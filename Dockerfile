@@ -95,7 +95,8 @@ RUN cd /tmp/xbmc/tools/depends \
       --disable-debug
 
 # Native tools, all of them as in tools/buildsteps/linux/make-native-depends.
-# Like Jenkins, a serial retry gets past the rare parallel race.
+# The serial retry is the one make-depends and make-xbmc do (make-native-depends
+# has none): it gets past the rare parallel race, here, for the target libraries and for Kodi.
 RUN cd /tmp/xbmc/tools/depends \
  && (make -j $(nproc) -C native || make -C native)
 
