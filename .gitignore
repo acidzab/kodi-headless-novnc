@@ -1,0 +1,17 @@
+# IDE
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Segreti di act (usati da act/Makefile)
+act/act.secrets
+*.secrets
+.env
+
+# OS
+.DS_Store
+Thumbs.db
