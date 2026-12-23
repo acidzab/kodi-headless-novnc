@@ -1,0 +1,410 @@
+diff --git a/xbmc/interfaces/json-rpc/AudioLibrary.cpp b/xbmc/interfaces/json-rpc/AudioLibrary.cpp
+index e24e7f4..a840a15 100644
+--- a/xbmc/interfaces/json-rpc/AudioLibrary.cpp
++++ b/xbmc/interfaces/json-rpc/AudioLibrary.cpp
+@@ -19,6 +19,7 @@
+ #include "music/Artist.h"
+ #include "music/MusicDatabase.h"
+ #include "music/MusicDbUrl.h"
++#include "music/MusicLibraryQueue.h"
+ #include "music/MusicThumbLoader.h"
+ #include "music/Song.h"
+ #include "music/tags/MusicInfoTag.h"
+@@ -1086,6 +1087,40 @@ JSONRPC_STATUS CAudioLibrary::Clean(const std::string &method, ITransportLayer *
+   return ACK;
+ }
+ 
++JSONRPC_STATUS CAudioLibrary::Relocate(const std::string& method,
++                                       ITransportLayer* transport,
++                                       IClient* client,
++                                       const CVariant& parameterObject,
++                                       CVariant& result)
++{
++  if (CMusicLibraryQueue::GetInstance().IsScanningLibrary())
++    return Unavailable;
++
++  const std::string to = parameterObject["to"].asString();
++  if (!CDirectory::Exists(to, false))
++    return NotFound;
++
++  CMusicDatabase musicdatabase;
++  if (!musicdatabase.Open())
++    return InternalError;
++
++  switch (musicdatabase.RelocatePath(parameterObject["from"].asString(), to))
++  {
++    using enum CMusicDatabase::RelocateResult;
++    case OK:
++      break;
++    case NOT_FOUND:
++      return NotFound;
++    case CONFLICT:
++      return FailedToExecute;
++    case FAILED:
++      return InternalError;
++  }
++
++  CJSONRPCUtils::NotifyItemUpdated();
++  return ACK;
++}
++
+ bool CAudioLibrary::FillFileItem(
+     const std::string& strFilename,
+     std::shared_ptr<CFileItem>& item,
+diff --git a/xbmc/interfaces/json-rpc/AudioLibrary.h b/xbmc/interfaces/json-rpc/AudioLibrary.h
+index 674bb0a..8fb218d 100644
+--- a/xbmc/interfaces/json-rpc/AudioLibrary.h
++++ b/xbmc/interfaces/json-rpc/AudioLibrary.h
+@@ -52,6 +52,11 @@ namespace JSONRPC
+     static JSONRPC_STATUS Scan(const std::string &method, ITransportLayer *transport, IClient *client, const CVariant &parameterObject, CVariant &result);
+     static JSONRPC_STATUS Export(const std::string &method, ITransportLayer *transport, IClient *client, const CVariant &parameterObject, CVariant &result);
+     static JSONRPC_STATUS Clean(const std::string &method, ITransportLayer *transport, IClient *client, const CVariant &parameterObject, CVariant &result);
++    static JSONRPC_STATUS Relocate(const std::string& method,
++                                   ITransportLayer* transport,
++                                   IClient* client,
++                                   const CVariant& parameterObject,
++                                   CVariant& result);
+ 
+     static bool FillFileItem(
+         const std::string& strFilename,
+diff --git a/xbmc/interfaces/json-rpc/JSONServiceDescription.cpp b/xbmc/interfaces/json-rpc/JSONServiceDescription.cpp
+index 755be7f..a3c2da1 100644
+--- a/xbmc/interfaces/json-rpc/JSONServiceDescription.cpp
++++ b/xbmc/interfaces/json-rpc/JSONServiceDescription.cpp
+@@ -128,6 +128,7 @@ JsonRpcMethodMap CJSONServiceDescription::m_methodMaps[] = {
+   { "AudioLibrary.Scan",                            CAudioLibrary::Scan },
+   { "AudioLibrary.Export",                          CAudioLibrary::Export },
+   { "AudioLibrary.Clean",                           CAudioLibrary::Clean },
++  { "AudioLibrary.Relocate",                        CAudioLibrary::Relocate },
+ 
+ // Video Library
+   { "VideoLibrary.GetGenres",                       CVideoLibrary::GetGenres },
+diff --git a/xbmc/interfaces/json-rpc/schema/methods.json b/xbmc/interfaces/json-rpc/schema/methods.json
+index 9bf0f92..04367b9 100644
+--- a/xbmc/interfaces/json-rpc/schema/methods.json
++++ b/xbmc/interfaces/json-rpc/schema/methods.json
+@@ -3204,6 +3204,29 @@
+     ],
+     "returns": "string"
+   },
++  "AudioLibrary.Relocate": {
++    "type": "method",
++    "description": "Updates the audio library after a folder has been moved or renamed on disk, keeping ids, play counts and ratings. Fails if a destination folder already has songs in the library, or while the library is being scanned or cleaned",
++    "transport": "Response",
++    "permission": "UpdateData",
++    "params": [
++      {
++        "name": "from",
++        "type": "string",
++        "required": true,
++        "minLength": 1,
++        "description": "Path the folder has in the library"
++      },
++      {
++        "name": "to",
++        "type": "string",
++        "required": true,
++        "minLength": 1,
++        "description": "Path the folder has now, it must exist"
++      }
++    ],
++    "returns": "string"
++  },
+   "VideoLibrary.GetMovies": {
+     "type": "method",
+     "description": "Retrieve all movies",
+diff --git a/xbmc/music/MusicDatabase.cpp b/xbmc/music/MusicDatabase.cpp
+index 8259c17..3467c9c 100644
+--- a/xbmc/music/MusicDatabase.cpp
++++ b/xbmc/music/MusicDatabase.cpp
+@@ -72,6 +72,7 @@
+ #include <inttypes.h>
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <vector>
+ 
+@@ -94,6 +95,28 @@ namespace
+ constexpr unsigned int RECENTLY_PLAYED_LIMIT = 25;
+ constexpr size_t MIN_FULL_SEARCH_LENGTH = 3;
+ 
++/*! \brief Move a path from one base folder to another, both with a slash at the end.
++ Also handles URLs that wrap such a path, e.g. image://music@... or zip://...
++ \return the new path, or nothing when the path is not below the base folder
++ */
++std::optional<std::string> RebasePath(const std::string& path,
++                                      const std::string& from,
++                                      const std::string& to)
++{
++  if (StringUtils::StartsWith(path, from))
++    return URIUtils::ChangeBasePath(from, path.substr(from.size()), to);
++
++  if (!URIUtils::IsURL(path))
++    return std::nullopt;
++
++  CURL url(path);
++  const auto inner = RebasePath(url.GetHostName(), from, to);
++  if (!inner)
++    return std::nullopt;
++  url.SetHostName(*inner);
++  return url.Get();
++}
++
+ void AnnounceRemove(const std::string& content, int id)
+ {
+   CVariant data;
+@@ -11248,6 +11271,137 @@ bool CMusicDatabase::GetPathHash(const std::string& path, std::string& hash)
+   return false;
+ }
+ 
++CMusicDatabase::RelocateResult CMusicDatabase::RelocatePath(const std::string& fromPath,
++                                                            const std::string& toPath)
++{
++  std::string from(fromPath);
++  std::string to(toPath);
++  URIUtils::AddSlashAtEnd(from);
++  URIUtils::AddSlashAtEnd(to);
++  // Without the slash "smb://nas" would also match "smb://nas2/"
++  if (!URIUtils::HasSlashAtEnd(from) || !URIUtils::HasSlashAtEnd(to))
++    return RelocateResult::NOT_FOUND;
++
++  if (nullptr == m_pDB || nullptr == m_pDS)
++    return RelocateResult::FAILED;
++
++  try
++  {
++    struct Folder
++    {
++      int id;
++      std::string path;
++      bool hasSongs;
++    };
++    std::vector<Folder> folders;
++    std::map<std::string, Folder, std::less<>> otherFolders;
++
++    if (!m_pDS->query("SELECT path.idPath, path.strPath, COUNT(song.idSong) FROM path "
++                      "LEFT JOIN song ON song.idPath = path.idPath "
++                      "GROUP BY path.idPath, path.strPath"))
++      return RelocateResult::FAILED;
++    while (!m_pDS->eof())
++    {
++      Folder folder{m_pDS->fv(0).get_asInt(), m_pDS->fv(1).get_asString(),
++                    m_pDS->fv(2).get_asInt() > 0};
++      if (const auto newPath = RebasePath(folder.path, from, to); newPath)
++      {
++        folder.path = *newPath;
++        folders.emplace_back(std::move(folder));
++      }
++      else
++        otherFolders.try_emplace(folder.path, folder);
++      m_pDS->next();
++    }
++    m_pDS->close();
++
++    if (folders.empty())
++      return RelocateResult::NOT_FOUND;
++
++    std::vector<std::string> movedIds;
++    std::vector<std::string> obsoleteIds;
++    std::vector<std::string> updates;
++    for (const auto& folder : folders)
++    {
++      const auto existing = otherFolders.find(folder.path);
++      if (existing != otherFolders.end())
++      {
++        if (folder.hasSongs && existing->second.hasSongs)
++        {
++          CLog::LogF(LOGERROR, "'{}' already has songs in the library",
++                     CURL::GetRedacted(folder.path));
++          return RelocateResult::CONFLICT;
++        }
++        // Keep a single row for the folder, the one that songs refer to
++        if (existing->second.hasSongs)
++        {
++          obsoleteIds.emplace_back(std::to_string(folder.id));
++          continue;
++        }
++        obsoleteIds.emplace_back(std::to_string(existing->second.id));
++      }
++      movedIds.emplace_back(std::to_string(folder.id));
++      updates.emplace_back(PrepareSQL("UPDATE path SET strPath = '%s' WHERE idPath = %i",
++                                      folder.path.c_str(), folder.id));
++    }
++
++    // Art and audiobook bookmarks refer to files by their full path
++    const auto rebaseColumn = [&](const char* table, const char* idColumn, const char* column)
++    {
++      if (!m_pDS->query(PrepareSQL("SELECT %s, %s FROM %s", idColumn, column, table)))
++        return false;
++      while (!m_pDS->eof())
++      {
++        if (const auto newPath = RebasePath(m_pDS->fv(1).get_asString(), from, to); newPath)
++          updates.emplace_back(PrepareSQL("UPDATE %s SET %s = '%s' WHERE %s = %i", table, column,
++                                          newPath->c_str(), idColumn, m_pDS->fv(0).get_asInt()));
++        m_pDS->next();
++      }
++      m_pDS->close();
++      return true;
++    };
++    if (!rebaseColumn("art", "art_id", "url") || !rebaseColumn("audiobook", "idBook", "file"))
++      return RelocateResult::FAILED;
++
++    BeginTransaction();
++    if (!obsoleteIds.empty())
++      m_pDS->exec("DELETE FROM path WHERE idPath IN (" + StringUtils::Join(obsoleteIds, ",") + ")");
++    for (const auto& update : updates)
++      m_pDS->exec(update);
++
++    if (!movedIds.empty())
++    {
++      // The folder may now belong to another source
++      const std::string movedAlbums = "(SELECT idAlbum FROM song WHERE idPath IN (" +
++                                      StringUtils::Join(movedIds, ",") + "))";
++      m_pDS->exec("DELETE FROM album_source WHERE idAlbum IN " + movedAlbums);
++      m_pDS->exec("INSERT INTO album_source (idSource, idAlbum) "
++                  "SELECT DISTINCT source_path.idSource, song.idAlbum FROM song "
++                  "JOIN path ON path.idPath = song.idPath "
++                  "JOIN source_path ON INSTR(path.strPath, source_path.strPath) = 1 "
++                  "WHERE song.idAlbum IN " +
++                  movedAlbums);
++    }
++
++    SetLibraryLastUpdated();
++    if (!CommitTransaction())
++    {
++      if (InTransaction())
++        RollbackTransaction();
++      return RelocateResult::FAILED;
++    }
++    m_pathCache.clear();
++    return RelocateResult::OK;
++  }
++  catch (...)
++  {
++    CLog::LogF(LOGERROR, "('{}', '{}') failed", CURL::GetRedacted(from), CURL::GetRedacted(to));
++    if (InTransaction())
++      RollbackTransaction();
++  }
++  return RelocateResult::FAILED;
++}
++
+ bool CMusicDatabase::RemoveSongsFromPath(const std::string& path1,
+                                          std::map<std::string, std::vector<CSong>>& songmap,
+                                          bool exact)
+diff --git a/xbmc/music/MusicDatabase.h b/xbmc/music/MusicDatabase.h
+index 267459a..518b000 100644
+--- a/xbmc/music/MusicDatabase.h
++++ b/xbmc/music/MusicDatabase.h
+@@ -433,6 +433,23 @@ public:
+   bool GetPaths(std::set<std::string, std::less<>>& paths);
+   bool SetPathHash(const std::string& path, const std::string& hash);
+   bool GetPathHash(const std::string& path, std::string& hash);
++
++  enum class RelocateResult
++  {
++    OK,
++    NOT_FOUND, //!< Nothing in the library is below the old path
++    CONFLICT, //!< A destination folder already has songs in the library
++    FAILED,
++  };
++
++  /*! \brief Point the library at a folder that has been moved or renamed on disk.
++   Updates the paths of the folder and its subfolders, the art and audiobook bookmarks stored for
++   files in them, and the sources of the affected albums. Songs keep their id, play count, last
++   played date and ratings. Nothing is changed unless the result is OK.
++   \param fromPath the folder the library knows
++   \param toPath the folder that now holds the same files
++   */
++  RelocateResult RelocatePath(const std::string& fromPath, const std::string& toPath);
+   bool GetAlbumPaths(int idAlbum, std::vector<std::pair<std::string, int>>& paths);
+   bool GetAlbumPath(int idAlbum, std::string& basePath);
+   int GetDiscnumberForPathID(int idPath);
+diff --git a/xbmc/music/test/TestMusicDatabase.cpp b/xbmc/music/test/TestMusicDatabase.cpp
+index 4ba7c8d..5aa350e 100644
+--- a/xbmc/music/test/TestMusicDatabase.cpp
++++ b/xbmc/music/test/TestMusicDatabase.cpp
+@@ -12,6 +12,8 @@
+ #include "music/MusicDatabase.h"
+ #include "settings/AdvancedSettings.h"
+ 
++#include <string>
++
+ #include <gtest/gtest.h>
+ 
+ namespace
+@@ -79,3 +81,74 @@ TEST_F(TestMusicDatabase, DiscographyRecoversLeftoverTables)
+   EXPECT_EQ(0, items.Size());
+   ExpectNoScratchTables();
+ }
++
++TEST_F(TestMusicDatabase, RelocatePathMovesFolderAndKeepsSongs)
++{
++  for (const char* sql :
++       {"INSERT INTO source VALUES (1, 'Old', '/old/'), (2, 'New', '/new/')",
++        "INSERT INTO source_path VALUES (1, 1, '/old/')",
++        "INSERT INTO source_path VALUES (2, 1, '/new/')",
++        "INSERT INTO path (idPath, strPath) VALUES (1, '/old/A/'), (2, '/old/A/CD1/'), "
++        "(3, '/old/AB/'), (4, '/new/A/'), (5, 'zip://%2fold%2fA%2fx.zip/')",
++        "INSERT INTO album (idAlbum, strAlbum) VALUES (1, 'Moved'), (2, 'Sibling')",
++        "INSERT INTO album_source (idSource, idAlbum) VALUES (1, 1), (1, 2)",
++        "INSERT INTO song (idSong, idAlbum, idPath, iTrack, strFileName, iTimesPlayed) "
++        "VALUES (1, 1, 1, 1, '1.mp3', 7), (2, 1, 2, 2, '2.mp3', 8), (3, 2, 3, 1, '3.mp3', 9)",
++        "INSERT INTO art (art_id, media_id, media_type, type, url) VALUES "
++        "(1, 1, 'album', 'thumb', '/old/A/cover.jpg'), "
++        "(2, 1, 'song', 'thumb', 'image://music@%2fold%2fA%2f1.mp3/'), "
++        "(3, 2, 'album', 'thumb', '/old/AB/cover.jpg'), "
++        "(4, 1, 'album', 'fanart', 'https://example.com/old/A/fanart.jpg')",
++        "INSERT INTO audiobook (idBook, file) VALUES (1, '/old/A/book.m4b')"})
++    ASSERT_TRUE(m_db.ExecuteQuery(sql)) << sql;
++
++  ASSERT_EQ(CMusicDatabase::RelocateResult::OK, m_db.RelocatePath("/old/A", "/new/A"));
++
++  const auto path = [this](int id)
++  { return m_db.GetSingleValue("SELECT strPath FROM path WHERE idPath = " + std::to_string(id)); };
++  EXPECT_EQ("/new/A/", path(1));
++  EXPECT_EQ("/new/A/CD1/", path(2));
++  EXPECT_EQ("/old/AB/", path(3));
++  EXPECT_EQ("", path(4)); // The row without songs gives way
++  EXPECT_EQ("zip://%2fnew%2fA%2fx.zip/", path(5));
++
++  const auto art = [this](int id)
++  { return m_db.GetSingleValue("SELECT url FROM art WHERE art_id = " + std::to_string(id)); };
++  EXPECT_EQ("/new/A/cover.jpg", art(1));
++  EXPECT_EQ("image://music@%2fnew%2fA%2f1.mp3/", art(2));
++  EXPECT_EQ("/old/AB/cover.jpg", art(3));
++  EXPECT_EQ("https://example.com/old/A/fanart.jpg", art(4));
++  EXPECT_EQ("/new/A/book.m4b", m_db.GetSingleValue("SELECT file FROM audiobook"));
++
++  EXPECT_EQ("7", m_db.GetSingleValue("SELECT iTimesPlayed FROM song WHERE idSong = 1"));
++  EXPECT_EQ("2", m_db.GetSingleValue("SELECT GROUP_CONCAT(idSource) FROM album_source "
++                                     "WHERE idAlbum = 1"));
++  EXPECT_EQ("1", m_db.GetSingleValue("SELECT GROUP_CONCAT(idSource) FROM album_source "
++                                     "WHERE idAlbum = 2"));
++}
++
++TEST_F(TestMusicDatabase, RelocatePathRefusesFolderThatHasSongs)
++{
++  ASSERT_TRUE(m_db.ExecuteQuery(
++      "INSERT INTO path (idPath, strPath) VALUES (1, '/old/'), (2, '/old/A/'), (3, '/new/A/')"));
++  ASSERT_TRUE(m_db.ExecuteQuery("INSERT INTO song (idSong, idAlbum, idPath, iTrack) "
++                                "VALUES (1, 1, 1, 1), (2, 1, 2, 2), (3, 2, 3, 1)"));
++
++  EXPECT_EQ(CMusicDatabase::RelocateResult::CONFLICT, m_db.RelocatePath("/old/", "/new/"));
++  EXPECT_EQ("2", m_db.GetSingleValue("SELECT COUNT(*) FROM path WHERE strPath LIKE '/old/%'"));
++}
++
++TEST_F(TestMusicDatabase, RelocatePathReportsUnknownFolder)
++{
++  EXPECT_EQ(CMusicDatabase::RelocateResult::NOT_FOUND, m_db.RelocatePath("/old/", "/new/"));
++}
++
++TEST_F(TestMusicDatabase, RelocatePathConvertsSeparators)
++{
++  ASSERT_TRUE(m_db.ExecuteQuery(
++      "INSERT INTO path (idPath, strPath) VALUES (1, 'D:\\Music\\A\\CD1\\')"));
++
++  EXPECT_EQ(CMusicDatabase::RelocateResult::OK,
++            m_db.RelocatePath("D:\\Music\\", "smb://nas/music/"));
++  EXPECT_EQ("smb://nas/music/A/CD1/", m_db.GetSingleValue("SELECT strPath FROM path"));
++}
