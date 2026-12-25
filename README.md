@@ -12,8 +12,10 @@ This image has 2 major advantages over other headless images:
 1. The Kodi GUI is available in a web browser on port 8000 or over VNC on port 5900. This means you don't need a
 second "real" Kodi running to configure everything.
 
-2. This Kodi image does not use any patches to modify the code, which means it can easily
-be updated to any new versions of Kodi.
+2. Kodi is built from its official release tags with only a few small patches, which keeps it easy to
+update to new versions of Kodi. The patches are in the [`patches`](patches) folder. The main one adds the
+JSON-RPC method `AudioLibrary.Relocate`, which updates the music library after a folder has been moved
+or renamed, keeping play counts and ratings.
 
 ## Usage
 
